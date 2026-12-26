@@ -1,5 +1,68 @@
 (() => {
     const SVG_NS = 'http://www.w3.org/2000/svg';
+    const THEME_STORAGE_KEY = 'mglogic-theme';
+
+    const getStoredTheme = () => {
+        try {
+            const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+            return saved === 'light' || saved === 'dark' ? saved : null;
+        } catch {
+            return null;
+        }
+    };
+
+    const getPreferredTheme = () => {
+        const stored = getStoredTheme();
+        if (stored) return stored;
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+            ? 'light'
+            : 'dark';
+    };
+
+    const applyTheme = (theme) => {
+        const resolved = theme === 'light' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', resolved);
+        const toggleBtn = document.getElementById('themeToggle');
+        if (toggleBtn) {
+            const isLight = resolved === 'light';
+            const label = isLight ? 'Switch to dark mode' : 'Switch to light mode';
+            toggleBtn.setAttribute('aria-label', label);
+            toggleBtn.setAttribute('title', label);
+            toggleBtn.setAttribute('aria-pressed', String(isLight));
+        }
+    };
+
+    // Apply initial theme immediately before DOMContentLoaded to minimize theme flash
+    applyTheme(getPreferredTheme());
+
+    const initThemeToggle = () => {
+        const toggleBtn = document.getElementById('themeToggle');
+        applyTheme(document.documentElement.getAttribute('data-theme') || getPreferredTheme());
+
+        if (toggleBtn) {
+            toggleBtn.addEventListener('click', () => {
+                const current = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+                const next = current === 'light' ? 'dark' : 'light';
+                applyTheme(next);
+                try {
+                    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+                } catch {
+                    // Ignore storage errors in restricted contexts
+                }
+            });
+        }
+
+        if (window.matchMedia) {
+            const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
+            const handleSystemChange = (e) => {
+                if (getStoredTheme()) return;
+                applyTheme(e.matches ? 'light' : 'dark');
+            };
+            if (typeof mediaQuery.addEventListener === 'function') {
+                mediaQuery.addEventListener('change', handleSystemChange);
+            }
+        }
+    };
 
     // Shared damped harmonic spring solver (GPU transform-only animations)
     const animateSpring = ({
@@ -42,7 +105,7 @@
         return () => window.cancelAnimationFrame(rafId);
     };
 
-    // Interactive Spatial Mesh Canvas (lightweight 60fps ambient particle simulation)
+    // Subtle Architectural Drafting Grid Canvas (replaces generic floating particle web)
     const initSpatialCanvas = (prefersReducedMotion) => {
         const canvas = document.getElementById('spatialCanvas');
         if (!canvas || prefersReducedMotion) return;
@@ -53,12 +116,10 @@
         let height = 0;
         let dpr = 1;
         let rafId = 0;
-        let running = true;
+        let dirty = true;
 
         const pointer = { x: -9999, y: -9999, active: false };
-        const NODE_COUNT = window.innerWidth < 768 ? 18 : 34;
-        const LINK_DIST = 145;
-        const nodes = [];
+        const GRID_STEP = 44;
 
         const resize = () => {
             dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -67,96 +128,68 @@
             canvas.width = Math.floor(width * dpr);
             canvas.height = Math.floor(height * dpr);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            dirty = true;
+        };
+
+        const render = () => {
+            rafId = 0;
+            if (!dirty) return;
+            dirty = false;
+            ctx.clearRect(0, 0, width, height);
+
+            const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+            const baseDot = isLight ? 'rgba(20, 20, 18, 0.11)' : 'rgba(243, 241, 234, 0.09)';
+            const accentRgb = isLight ? '200, 66, 27' : '232, 93, 53';
+
+            for (let x = GRID_STEP / 2; x < width; x += GRID_STEP) {
+                for (let y = GRID_STEP / 2; y < height; y += GRID_STEP) {
+                    let radius = 0.85;
+                    let fill = baseDot;
+
+                    if (pointer.active) {
+                        const dist = Math.hypot(pointer.x - x, pointer.y - y);
+                        if (dist < 140) {
+                            const t = 1 - dist / 140;
+                            radius = 0.85 + t * 1.15;
+                            fill = `rgba(${accentRgb}, ${(0.14 + t * 0.42).toFixed(3)})`;
+                        }
+                    }
+
+                    ctx.fillStyle = fill;
+                    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+                }
+            }
+        };
+
+        const scheduleRender = () => {
+            dirty = true;
+            if (!rafId) {
+                rafId = window.requestAnimationFrame(render);
+            }
         };
 
         resize();
-        for (let i = 0; i < NODE_COUNT; i++) {
-            nodes.push({
-                x: Math.random() * width,
-                y: Math.random() * height,
-                vx: (Math.random() - 0.5) * 0.28,
-                vy: (Math.random() - 0.5) * 0.28,
-                r: 1 + Math.random() * 1.15
-            });
-        }
+        scheduleRender();
 
-        window.addEventListener('resize', resize, { passive: true });
-        window.addEventListener(
-            'pointermove',
-            (e) => {
-                pointer.x = e.clientX;
-                pointer.y = e.clientY;
-                pointer.active = true;
-            },
-            { passive: true }
-        );
+        window.addEventListener('resize', () => {
+            resize();
+            scheduleRender();
+        }, { passive: true });
+
+        window.addEventListener('pointermove', (e) => {
+            pointer.x = e.clientX;
+            pointer.y = e.clientY;
+            pointer.active = true;
+            scheduleRender();
+        }, { passive: true });
+
         window.addEventListener('pointerleave', () => {
             pointer.active = false;
+            scheduleRender();
         });
 
-        const tick = () => {
-            if (!running) return;
-            ctx.clearRect(0, 0, width, height);
-
-            for (let i = 0; i < nodes.length; i++) {
-                const n = nodes[i];
-                if (pointer.active) {
-                    const dx = pointer.x - n.x;
-                    const dy = pointer.y - n.y;
-                    const distSq = dx * dx + dy * dy;
-                    if (distSq < 26000 && distSq > 4) {
-                        const force = 0.00018;
-                        n.vx += dx * force;
-                        n.vy += dy * force;
-                    }
-                }
-
-                n.vx *= 0.992;
-                n.vy *= 0.992;
-                n.x += n.vx;
-                n.y += n.vy;
-
-                if (n.x < -10) n.x = width + 10;
-                if (n.x > width + 10) n.x = -10;
-                if (n.y < -10) n.y = height + 10;
-                if (n.y > height + 10) n.y = -10;
-
-                ctx.beginPath();
-                ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-                ctx.fillStyle = 'rgba(167, 139, 250, 0.26)';
-                ctx.fill();
-
-                for (let j = i + 1; j < nodes.length; j++) {
-                    const m = nodes[j];
-                    const dx = n.x - m.x;
-                    const dy = n.y - m.y;
-                    const dist = Math.hypot(dx, dy);
-                    if (dist < LINK_DIST) {
-                        const alpha = (1 - dist / LINK_DIST) * 0.1;
-                        ctx.beginPath();
-                        ctx.moveTo(n.x, n.y);
-                        ctx.lineTo(m.x, m.y);
-                        ctx.strokeStyle = `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
-                        ctx.lineWidth = 0.75;
-                        ctx.stroke();
-                    }
-                }
-            }
-
-            rafId = window.requestAnimationFrame(tick);
-        };
-
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) {
-                running = false;
-                window.cancelAnimationFrame(rafId);
-            } else {
-                running = true;
-                rafId = window.requestAnimationFrame(tick);
-            }
-        });
-
-        rafId = window.requestAnimationFrame(tick);
+        const observer = new MutationObserver(scheduleRender);
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     };
 
     // Magnetic CTA Attraction (subtle ±6px cursor pull with spring release)
@@ -806,7 +839,8 @@
         const navLinks = document.querySelectorAll('.nav-links a');
         const sections = document.querySelectorAll('main section[id]');
 
-        // Initialize spatial canvas, magnetic CTAs, portrait parallax, filters, and six physics micro-interactions
+        // Initialize theme toggle, spatial canvas, magnetic CTAs, portrait parallax, filters, and six physics micro-interactions
+        initThemeToggle();
         initSpatialCanvas(prefersReducedMotion);
         initCardSpecular(prefersReducedMotion);
         initMagneticButtons(prefersReducedMotion);
@@ -821,7 +855,7 @@
         initCardExpansion();
 
         // Quick-jump keyboard shortcuts (1-4 when not typing)
-        const sectionIds = ['hero', 'about', 'projects', 'contact'];
+        const sectionIds = ['hero', 'projects', 'about', 'contact'];
         document.addEventListener('keydown', (e) => {
             if (e.metaKey || e.ctrlKey || e.altKey) return;
             const tag = document.activeElement?.tagName;
@@ -1017,7 +1051,7 @@
                     setStatus(formStatus, 'error', createSpriteIcon('icon-info'), 'Network error. Please retry.');
                 } finally {
                     clearTimeout(timeoutId);
-                    if (submitLabel) submitLabel.textContent = 'Send';
+                    if (submitLabel) submitLabel.textContent = 'Send Dispatch';
                     submitBtn.disabled = false;
                     statusTimer = setTimeout(() => setStatus(formStatus, '', null, ''), 6000);
                 }
